@@ -1,0 +1,24 @@
+#!/bin/sh
+# Confirms a healthy boot once SSH is active and either USB gadget or WiFi is reachable.
+# Supports both:
+#   1) Android A/B BCB (PARTLABEL=misc @ 0x800): marks active slot successful_boot=1
+#   2) U-Boot saved env (when /etc/fw_env.config is configured): resets boot_try=0
+systemctl is-active --quiet ssh || exit 0
+
+live=""
+grep -qx configured /sys/class/udc/*/state 2>/dev/null && live="usb"
+[ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = "up" ] && live="${live:+$live }wifi"
+[ -n "$live" ] || { echo "not confirmed yet: no USB host and no WiFi link"; exit 0; }
+
+# 1. Confirm Android A/B slot if misc partition is present
+if [ -x /usr/local/sbin/switch-slot ] && [ -e /dev/disk/by-partlabel/misc ]; then
+	/usr/local/sbin/switch-slot confirm && echo "A/B boot confirmed (reachable over: $live)"
+fi
+
+# 2. Confirm U-Boot boot counter if saved U-Boot env is configured
+if [ -f /etc/fw_env.config ] && command -v fw_printenv >/dev/null 2>&1; then
+	cmd=$(fw_printenv -n bootcmd_auto 2>/dev/null || true)
+	if [ -n "$cmd" ] && [ "$(fw_printenv -n boot_try 2>/dev/null)" != "0" ]; then
+		fw_setenv boot_try 0 && echo "U-Boot boot confirmed (reachable over: $live): boot_try=0"
+	fi
+fi

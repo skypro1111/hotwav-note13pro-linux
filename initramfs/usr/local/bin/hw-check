@@ -1,0 +1,31 @@
+#!/bin/sh
+# Quick hardware bring-up check inside the RAM rescue initramfs
+echo "=== KERNEL & CPU ==="
+uname -a
+nproc
+ls -la /dev/kvm 2>/dev/null || echo "NO /dev/kvm"
+
+echo "=== MEMORY ==="
+free -m
+
+echo "=== STORAGE (UFS + microSD) ==="
+cat /proc/partitions
+ls -la /dev/sd* /dev/mmcblk* 2>/dev/null || true
+
+echo "=== POWER / BATTERY / THERMAL ==="
+for p in /sys/class/power_supply/*; do
+	[ -d "$p" ] && echo "  $(basename $p): cap=$(cat $p/capacity 2>/dev/null) status=$(cat $p/status 2>/dev/null) uV=$(cat $p/voltage_now 2>/dev/null) uA=$(cat $p/current_now 2>/dev/null)"
+done
+for t in /sys/class/thermal/thermal_zone*; do
+	[ -d "$t" ] && echo "  $(basename $t) ($(cat $t/type 2>/dev/null)): $(cat $t/temp 2>/dev/null)"
+done
+
+echo "=== I2C & REMOTEPROC ==="
+ls /dev/i2c-* 2>/dev/null || true
+for r in /sys/class/remoteproc/remoteproc*; do
+	[ -d "$r" ] && echo "  $(basename $r): name=$(cat $r/name 2>/dev/null) state=$(cat $r/state 2>/dev/null)"
+done
+
+echo "=== NETWORK & WWAN ==="
+ip -br link
+ls -la /dev/wwan* /dev/rpmsg* 2>/dev/null || true

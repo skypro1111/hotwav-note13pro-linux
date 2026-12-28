@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * U-Boot Device Tree for HOTWAV Note 13 Pro (Unisoc T606 / UMS9230, UFS, 8 GB RAM)
+ */
+
+/dts-v1/;
+
+#include "ums9230.dtsi"
+#include "sc2730.dtsi"
+
+/ {
+	model = "HOTWAV Note 13 Pro";
+	compatible = "hotwav,note13pro", "sprd,ums9230";
+
+	aliases {
+		serial0 = &uart0;
+		serial1 = &uart1;
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x1 0xfffff000>;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "serial1:115200n8";
+
+		framebuffer@9e000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x9e000000 0x0 (720 * 1612 * 4)>;
+			width = <720>;
+			height = <1612>;
+			stride = <(720 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	bat: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <4800000>;
+		charge-term-current-microamp = <120000>;
+		constant-charge-voltage-max-microvolt = <4450000>;
+		voltage-min-design-microvolt = <3420000>;
+		factory-internal-resistance-micro-ohms = <165000>;
+		resistance-temp-table = <45 53>, <25 100>, <10 395>,
+					<0 567>, <(-10) 793>;
+		ocv-capacity-celsius = <20>;
+		ocv-capacity-table-0 = <4350000 100>, <4331000 95>,
+				       <4278000 90>, <4223000 85>,
+				       <4168000 80>, <4114000 75>,
+				       <4058000 70>, <4013000 65>,
+				       <3969000 60>, <3908000 55>,
+				       <3873000 50>, <3846000 45>,
+				       <3825000 40>, <3807000 35>,
+				       <3790000 30>, <3767000 25>,
+				       <3745000 20>, <3719000 15>,
+				       <3691000 10>, <3673000 5>,
+				       <3400000 0>;
+	};
+};
+
+&sdio0 {
+	status = "okay";
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&usb {
+	status = "okay";
+};

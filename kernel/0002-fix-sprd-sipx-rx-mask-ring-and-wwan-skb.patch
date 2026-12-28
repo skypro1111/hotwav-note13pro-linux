@@ -1,0 +1,81 @@
+diff --git a/drivers/net/wwan/rpmsg_wwan_net.c b/drivers/net/wwan/rpmsg_wwan_net.c
+index 1b18ca69b..b3d0427cd 100644
+--- a/drivers/net/wwan/rpmsg_wwan_net.c
++++ b/drivers/net/wwan/rpmsg_wwan_net.c
+@@ -34,9 +34,12 @@ static int rpmsg_wwan_net_callback(struct rpmsg_device *rpdev, void *buf,
+ 	default:
+ 		netdev_warn(ndev, "unexpected protocol, first byte %02x\n",
+ 			    skb->data[0]);
++		dev_kfree_skb_any(skb);
+ 		return 0;
+ 	}
+ 
++	ndev->stats.rx_packets++;
++	ndev->stats.rx_bytes += len;
+ 	netif_rx(skb);
+ 
+ 	return 0;
+@@ -54,6 +57,9 @@ static netdev_tx_t rpmsg_wwan_net_start_xmit(struct sk_buff *skb,
+ 		return NETDEV_TX_BUSY;
+ 	}
+ 
++	ndev->stats.tx_packets++;
++	ndev->stats.tx_bytes += skb->len;
++	dev_consume_skb_any(skb);
+ 	return NETDEV_TX_OK;
+ }
+ 
+diff --git a/drivers/rpmsg/sprd_sipc_sipx.c b/drivers/rpmsg/sprd_sipc_sipx.c
+index 9539c3137..ad93f7fe2 100644
+--- a/drivers/rpmsg/sprd_sipc_sipx.c
++++ b/drivers/rpmsg/sprd_sipc_sipx.c
+@@ -194,7 +194,7 @@ static int __sipx_ch_send(struct sipx_channel *sipx_ch, const void *data,
+ 		FIELD_GET(SIPX_BLK_OFFSET, blk_desc),
+ 		(dst & SIPX_ACK_POOL) ? "ack " : "");
+ 
+-	memcpy_toio(blks + FIELD_GET(SIPX_BLK_INDEX, blk_desc) *
++	memcpy_toio(blks + (size_t)(blk_desc & 0xffffU) *
+ 		    SIPX_BLOCK_SIZE, data, length);
+ 
+ 	writel(blk_desc, &ring[ring_i % blk_count]);
+@@ -301,15 +301,22 @@ static bool sipx_ch_rx_block(struct sipx_channel *sipx_ch, u32 src)
+ 
+ 	spin_lock(&sipx_ch->ept_lock);
+ 	if (sipx_ch->in_use) {
+-		void *blk_addr = blks +
+-			FIELD_GET(SIPX_BLK_INDEX, blk_desc) * SIPX_BLOCK_SIZE +
+-			FIELD_GET(SIPX_BLK_OFFSET, blk_desc);
+-
+-		sipx_ch->ept.cb(sipx_ch->ept.rpdev,
+-				blk_addr,
+-				FIELD_GET(SIPX_BLK_LENGTH, blk_desc),
+-				sipx_ch->ept.priv,
+-				src);
++		u32 blk_idx = blk_desc & 0xffffU;
++		u32 blk_len = (blk_desc >> 16) & 0x7ffU;
++		u32 blk_off = (blk_desc >> 27) & 0x1fU;
++
++		if (blk_idx < blk_count && blk_off + blk_len <= SIPX_BLOCK_SIZE) {
++			void *blk_addr = blks +
++				(size_t)blk_idx * SIPX_BLOCK_SIZE + blk_off;
++
++			sipx_ch->ept.cb(sipx_ch->ept.rpdev,
++					blk_addr, blk_len,
++					sipx_ch->ept.priv, src);
++		} else {
++			dev_err_ratelimited(channel->parent,
++				"channel %d: invalid rx desc 0x%08x (idx=%u/%u len=%u off=%u)\n",
++				channel->id, blk_desc, blk_idx, blk_count, blk_len, blk_off);
++		}
+ 	}
+ 	spin_unlock(&sipx_ch->ept_lock);
+ 
+@@ -509,7 +516,7 @@ static void sipx_add_ring(struct sipx_channel *ch, struct sipx_fifo_header *hdr,
+ 	writel(0, &hdr->wrptr);
+ 	writel((void *)*ring_virt - ch->smem_virt + ch->smem_addr, &hdr->addr);
+ 
+-	*ring_virt += blk_count * 4;
++	*ring_virt += blk_count;
+ }
+ 
+ int sipx_channel_init(struct sipc_sipx *sipx, struct sipc_channel *channel)

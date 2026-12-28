@@ -1,0 +1,51 @@
+#!/bin/sh
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+echo "=== HOTWAV Note 13 Pro mainline RAM rescue init ===" > /dev/kmsg
+
+# Feed hardware watchdog while bringing up USB + WiFi
+if [ -c /dev/watchdog0 ]; then
+	watchdog -T 45 -t 10 /dev/watchdog0 && echo "=== watchdog0 active (45s/10s) ===" > /dev/kmsg
+fi
+
+ip link set lo up
+
+# Force USB peripheral role if role-switch exists, then bring up USB NCM+ACM gadget
+for r in /sys/class/usb_role/*/role; do
+	[ -w "$r" ] && echo device > "$r" 2>/dev/null
+done
+/usr/local/bin/usb-gadget > /tmp/usb-gadget.log 2>&1
+
+sleep 1
+if ip link show usb0 >/dev/null 2>&1; then
+	ip addr add 172.16.42.1/24 dev usb0 2>/dev/null
+	ip link set usb0 up
+	udhcpd /etc/udhcpd.conf 2>/dev/null
+fi
+
+mkdir -p /etc/dropbear
+[ -f /etc/dropbear/dropbear_ed25519_host_key ] || dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1
+dropbear -R -B -p 22
+
+# Optional: uncomment and set your rescue WiFi credentials if you want WiFi in RAM rescue too
+#if [ -x /usr/local/bin/wifi-up.sh ]; then
+#	(
+#		sleep 3
+#		/usr/local/bin/wifi-up.sh "YOUR_SSID" "YOUR_PASSWORD" > /tmp/wifi-up.log 2>&1
+#	) &
+#fi
+
+# Smart failsafe: if NEITHER usb0 carrier NOR wlan0 IP is up after 120s, reboot to trigger A/B fallback!
+(
+	sleep 120
+	USB_OK=0; WIFI_OK=0
+	[ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" = "1" ] && USB_OK=1
+	ip -4 addr show wlan0 2>/dev/null | grep -q "inet " && WIFI_OK=1
+	if [ "$USB_OK" = "0" ] && [ "$WIFI_OK" = "0" ]; then
+		echo "=== FAILSAFE: neither USB nor WiFi up after 120s, rebooting to fallback ===" > /dev/kmsg
+		sync
+		reboot -f
+	fi
+) &
+
+echo "=== Ready: SSH on 172.16.42.1 (USB) and WiFi, serial on ttyGS0 ===" > /dev/kmsg

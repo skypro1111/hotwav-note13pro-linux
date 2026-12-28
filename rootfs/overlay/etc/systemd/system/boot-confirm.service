@@ -1,0 +1,8 @@
+[Unit]
+Description=Confirm a healthy boot (A/B slot_b successful_boot + U-Boot boot_try=0)
+# Triggered by boot-confirm.timer 40s after boot, then every 60s.
+After=ssh.service usb-gadget.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/boot-confirm

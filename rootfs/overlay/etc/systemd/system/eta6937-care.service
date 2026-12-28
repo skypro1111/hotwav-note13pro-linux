@@ -1,0 +1,12 @@
+[Unit]
+Description=ETA6937 Battery Care (4.10V float cap + 15s charger WDT keepalive)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/eta6937-care.py daemon --float-mv 4100 --interval 15
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

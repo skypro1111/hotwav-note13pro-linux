@@ -1,0 +1,18 @@
+# Rescue link over the USB cable: phone is 172.16.42.1 and serves DHCP to the host Mac.
+[Match]
+Name=usb0
+
+[Network]
+Address=172.16.42.1/24
+DHCPServer=yes
+LinkLocalAddressing=no
+ConfigureWithoutCarrier=yes
+
+[DHCPServer]
+PoolOffset=2
+PoolSize=50
+DefaultLeaseTimeSec=300
+MaxLeaseTimeSec=600
+PersistLeases=no
+EmitDNS=no
+EmitRouter=no

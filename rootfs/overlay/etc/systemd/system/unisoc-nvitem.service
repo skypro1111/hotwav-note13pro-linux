@@ -1,0 +1,13 @@
+[Unit]
+Description=Unisoc Modem Runtime NV Item Persistence Daemon
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/unisoc-nvitem-daemon /dev/wwan0sprdnv0
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

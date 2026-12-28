@@ -1,0 +1,10 @@
+[Unit]
+Description=Turn off LCD backlight after headless server boot
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/screen off
+
+[Install]
+WantedBy=multi-user.target

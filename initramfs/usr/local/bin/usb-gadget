@@ -1,0 +1,21 @@
+#!/bin/sh
+# Composite USB gadget: ACM serial console (ttyGS0) + NCM Ethernet (usb0)
+G=/sys/kernel/config/usb_gadget/g1
+for dev in /sys/bus/gadget/devices/*; do
+	[ -e "$dev/driver/unbind" ] && basename "$dev" > "$dev/driver/unbind"
+done
+mkdir -p "$G" || exit 1
+cd "$G" || exit 1
+echo 0x1d6b > idVendor
+echo 0x0104 > idProduct
+mkdir -p strings/0x409 configs/c.1/strings/0x409
+echo hotwav13pro > strings/0x409/serialnumber
+echo "ums9230-mainline" > strings/0x409/manufacturer
+echo "HOTWAV Note 13 Pro RAM rescue" > strings/0x409/product
+echo "serial + network" > configs/c.1/strings/0x409/configuration
+mkdir -p functions/acm.usb0 functions/ncm.usb0
+ln -s functions/acm.usb0 configs/c.1/ 2>/dev/null
+ln -s functions/ncm.usb0 configs/c.1/ 2>/dev/null
+UDC=$(ls /sys/class/udc | head -n 1)
+echo "controller: $UDC"
+[ -n "$UDC" ] && echo "$UDC" > UDC && echo "gadget bound" || echo "no UDC found"

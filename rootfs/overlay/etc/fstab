@@ -1,0 +1,3 @@
+# Root filesystem (ext4 with filesystem label hotwav-root, works whether installed on
+# UFS userdata, a split UFS debian partition, or microSD mmcblk0p2). Grows on first boot.
+LABEL=hotwav-root  /  ext4  rw,noatime,x-systemd.growfs  0  1

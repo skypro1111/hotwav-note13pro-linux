@@ -1,0 +1,5 @@
+#!/bin/bash
+# Quick SSH helper over USB NCM rescue network (172.16.42.1)
+exec ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o ConnectTimeout=5 -i "${SSH_KEY:-$HOME/.ssh/id_ed25519}" \
+  root@172.16.42.1 "$@"

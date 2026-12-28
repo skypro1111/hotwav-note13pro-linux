@@ -1,0 +1,74 @@
+#!/bin/sh
+# One-screen hardware status for HOTWAV Note 13 Pro (Unisoc T606 / UMS9230, SC2730 PMIC)
+echo "host         $(hostname), $(uname -r), up $(awk '{printf "%dh %dm", $1/3600, ($1%3600)/60}' /proc/uptime)"
+echo "load         $(cut -d' ' -f1-3 /proc/loadavg), kvm $([ -e /dev/kvm ] && echo yes || echo no)"
+
+# SC2730 fuel gauge & any charger / USB power supply
+found_ps=0
+for p in /sys/class/power_supply/*; do
+	[ -d "$p" ] || continue
+	found_ps=1
+	name=$(basename "$p")
+	st=$(cat "$p/status" 2>/dev/null || echo "-")
+	cap=$(cat "$p/capacity" 2>/dev/null)
+	uv=$(cat "$p/voltage_now" 2>/dev/null)
+	ua=$(cat "$p/current_now" 2>/dev/null)
+	on=$(cat "$p/online" 2>/dev/null)
+	line="power        $name: $st"
+	[ -n "$cap" ] && line="$line, ${cap}%"
+	[ -n "$uv" ] && line="$line, $(awk -v v="$uv" 'BEGIN{printf "%.3fV", v/1e6}')"
+	[ -n "$ua" ] && line="$line, $((ua/1000))mA"
+	[ -n "$on" ] && [ -z "$cap" ] && line="$line, online=$on"
+	echo "$line"
+done
+[ "$found_ps" -eq 0 ] && echo "power        no power_supply devices"
+
+# SC2730 / UMS9230 thermal zones
+printf "thermal     "
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -d "$z" ] || continue
+	t=$(cat "$z/temp" 2>/dev/null) || continue
+	printf " %s:%dC" "$(cat "$z/type" 2>/dev/null | sed 's/-thmzone//;s/-thermal//')" $((t/1000))
+done
+echo
+
+# CPU clusters (6x Cortex-A55 + 2x Cortex-A75)
+printf "cpu clocks  "
+for p in /sys/devices/system/cpu/cpufreq/policy*; do
+	[ -d "$p" ] || continue
+	cur=$(cat "$p/scaling_cur_freq" 2>/dev/null || echo 0)
+	gov=$(cat "$p/scaling_governor" 2>/dev/null || echo "?")
+	cpus=$(cat "$p/related_cpus" 2>/dev/null | tr ' ' ',')
+	printf " [%s]:%dMHz(%s)" "$cpus" $((cur/1000)) "$gov"
+done
+echo
+
+# Memory & storage
+echo "memory       $(free -m | awk 'NR==2{printf "%d/%d MiB used (avail %d MiB)", $3, $2, $7}'), root $(df -h / | awk 'NR==2{print $3"/"$2" ("$5")"}')"
+
+# USB gadget & WiFi
+udc=$(cat /sys/class/udc/*/state 2>/dev/null | head -1)
+usb_ip=$(ip -4 -o addr show usb0 2>/dev/null | awk '{print $4}')
+echo "usb          udc=${udc:-none}, usb0=${usb_ip:-down}"
+
+if [ -e /sys/class/net/wlan0 ]; then
+	wstate=$(cat /sys/class/net/wlan0/operstate 2>/dev/null)
+	wip=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}')
+	wmac=$(cat /sys/class/net/wlan0/address 2>/dev/null)
+	wlink=$(iw dev wlan0 link 2>/dev/null | awk '/SSID/{s=$2} /signal/{g=$2"dBm"} /tx bitrate/{b=$3"Mbit/s"} END{if(s) printf "%s %s %s", s, g, b}')
+	echo "wifi         wlan0=$wstate mac=$wmac ip=${wip:-none}${wlink:+ ($wlink)}"
+else
+	echo "wifi         wlan0 not present"
+fi
+
+# WCN / LTE remoteproc & WWAN
+rprocs=""
+for r in /sys/class/remoteproc/remoteproc*; do
+	[ -d "$r" ] || continue
+	rprocs="$rprocs $(cat "$r/name" 2>/dev/null)=$(cat "$r/state" 2>/dev/null)"
+done
+wwans=$(ls /dev/wwan* 2>/dev/null | tr '\n' ' ')
+echo "radio        rproc:${rprocs:- none}${wwans:+ | dev: $wwans}"
+
+# A/B slot status (if misc is readable)
+[ -x /usr/local/sbin/switch-slot ] && echo "ab-slot      $(/usr/local/sbin/switch-slot status --brief 2>/dev/null || echo unknown)"

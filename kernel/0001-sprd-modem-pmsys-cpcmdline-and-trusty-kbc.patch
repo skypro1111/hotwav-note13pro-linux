@@ -1,0 +1,107 @@
+diff --git a/drivers/remoteproc/sprd_modem.c b/drivers/remoteproc/sprd_modem.c
+index 55689adf2..bb7d062b8 100644
+--- a/drivers/remoteproc/sprd_modem.c
++++ b/drivers/remoteproc/sprd_modem.c
+@@ -14,6 +14,15 @@
+ 
+ #include "sprd_common.h"
+ 
++extern int sprd_kbc_start_modem(void);
++
++static char *cpcmdline =
++	"modem=shutdown androidboot.mode=normal ltemode=lcsfb rfboard.id=0 "
++	"rfhw.id=32816 crystal=6 32k.less=1 marlin.clktype=1 power.from.extern=0 "
++	"androidboot.pmic.chipid=2730 cpcmdline=end";
++module_param(cpcmdline, charp, 0644);
++MODULE_PARM_DESC(cpcmdline, "Modem cpcmdline string written to cpcmdline region");
++
+ struct sprd_modem_region_header {
+ 	char name[24];
+ 	__le64 base;
+@@ -97,7 +106,16 @@ static int sprd_modem_load_region(struct sprd_modem *m,
+ 	}
+ 
+ 	if (rdef->zero) {
++		const char *cmd = cpcmdline;
++
+ 		memset(mem + (region_start - m->mem_base), 0, region_size);
++		of_property_read_string(m->dev->of_node, "sprd,cpcmdline", &cmd);
++		if (cmd && *cmd && !strcmp(rdef->name, "cpcmdline")) {
++			size_t n = strnlen(cmd, region_size - 1);
++
++			memcpy(mem + (region_start - m->mem_base), cmd, n);
++			dev_info(m->dev, "populated cpcmdline (%zu bytes)\n", n);
++		}
+ 	} else if (fw->size > region_size) {
+ 		if (rdef->filename)
+ 			release_firmware(fw);
+@@ -175,6 +193,25 @@ static int sprd_modem_start(struct rproc *rproc)
+ 	regmap_clear_bits(m->aon_apb_regs, m->info->corereset_reg,
+ 			  m->info->corereset_mask);
+ 
++	/*
++	 * On devices with stock Trusty APB firewall (REG_FW_AON_PMU/APB),
++	 * direct MMIO writes to PUBCP power/reset bits are silently dropped;
++	 * delegate AVB2 verification + start to sprd_trusty_kbc if loaded.
++	 */
++	{
++		int (*kbc_start)(void) = symbol_get(sprd_kbc_start_modem);
++
++		if (kbc_start) {
++			ret = kbc_start();
++			symbol_put(sprd_kbc_start_modem);
++			if (ret < 0) {
++				dev_err(m->dev, "Trusty KBC modem start failed: %d\n", ret);
++				reset_control_assert(m->reset);
++				goto err_pm_put;
++			}
++		}
++	}
++
+ 	return 0;
+ 
+ err_pm_put:
+diff --git a/drivers/remoteproc/sprd_pmsys.c b/drivers/remoteproc/sprd_pmsys.c
+index 9685684d2..c2ded6058 100644
+--- a/drivers/remoteproc/sprd_pmsys.c
++++ b/drivers/remoteproc/sprd_pmsys.c
+@@ -13,6 +13,8 @@
+ 
+ #include "sprd_common.h"
+ 
++extern int sprd_kbc_start_pmsys(void);
++
+ struct sprd_pmsys_info {
+ 	u32 corereset_reg;
+ 	u32 corereset_mask;
+@@ -82,6 +84,30 @@ static int sprd_pmsys_start(struct rproc *rproc)
+ 	regmap_clear_bits(p->aon_apb_regs, p->info->corereset_reg,
+ 			  p->info->corereset_mask);
+ 
++	/*
++	 * If AON_APB corereset bit remains set (blocked by Trusty APB firewall),
++	 * delegate AVB2 verification + start to sprd_trusty_kbc if loaded.
++	 */
++	{
++		u32 val = 0;
++
++		regmap_read(p->aon_apb_regs, p->info->corereset_reg, &val);
++		if (val & p->info->corereset_mask) {
++			int (*kbc_start)(void) = symbol_get(sprd_kbc_start_pmsys);
++
++			if (kbc_start) {
++				ret = kbc_start();
++				symbol_put(sprd_kbc_start_pmsys);
++				if (ret < 0) {
++					dev_err(p->dev, "Trusty KBC pmsys start failed: %d\n", ret);
++					return ret;
++				}
++			} else {
++				dev_warn(p->dev, "pmsys corereset blocked by TEE firewall (load sprd_trusty_kbc)\n");
++			}
++		}
++	}
++
+ 	return 0;
+ }
+ 

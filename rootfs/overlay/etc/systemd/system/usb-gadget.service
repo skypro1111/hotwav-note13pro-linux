@@ -1,0 +1,14 @@
+[Unit]
+Description=USB gadget: NCM network (172.16.42.1) + ACM serial console (ttyGS0)
+DefaultDependencies=no
+After=sys-kernel-config.mount systemd-modules-load.service
+Requires=sys-kernel-config.mount
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usb-gadget
+
+[Install]
+WantedBy=sysinit.target

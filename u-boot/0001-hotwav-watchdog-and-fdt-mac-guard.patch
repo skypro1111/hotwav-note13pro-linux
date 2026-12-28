@@ -1,0 +1,93 @@
+diff --git a/board/unisoc/ums9230/board.c b/board/unisoc/ums9230/board.c
+index 679b4985..6497b2f4 100644
+--- a/board/unisoc/ums9230/board.c
++++ b/board/unisoc/ums9230/board.c
+@@ -1,29 +1,82 @@
+ // SPDX-License-Identifier: GPL-2.0+
+ /*
+  * Copyright (C) 2025 Otto Pflüger
++ * Watchdog failsafe added for hands-free HOTWAV Note 13 Pro bring-up.
+  */
+ 
++#include <asm/io.h>
+ #include <env.h>
+ #include <fdt_support.h>
++#include <linux/bitops.h>
++#include <linux/delay.h>
+ #include <net.h>
+ 
++#define AON_APB_SET_BASE	0x64001000UL
++#define AON_APB_APB_EB1		0x08
++#define AON_APB_APB_RTC_EB0	0x18
++
++#define SPRD_WDT_BASE		0x644e0000UL
++#define SPRD_WDT_LOAD_LOW	0x00
++#define SPRD_WDT_LOAD_HIGH	0x04
++#define SPRD_WDT_CTRL		0x08
++#define SPRD_WDT_INT_RAW	0x10
++#define SPRD_WDT_LOCK		0x20
++#define SPRD_WDT_UNLOCK_KEY	0xe551
++
++static void arm_sprd_wdt_60s(void)
++{
++	u32 val, i;
++	/* Enable AP/APCPU watchdog and BOTH AP/AC RTC clocks via atomic SET registers */
++	writel(BIT(29) | BIT(30), AON_APB_SET_BASE + AON_APB_APB_EB1);
++	writel(BIT(7) | BIT(8), AON_APB_SET_BASE + AON_APB_APB_RTC_EB0);
++
++	writel(SPRD_WDT_UNLOCK_KEY, SPRD_WDT_BASE + SPRD_WDT_LOCK);
++	val = readl(SPRD_WDT_BASE + SPRD_WDT_CTRL);
++	val |= BIT(2); /* NEW_VER_EN */
++	writel(val, SPRD_WDT_BASE + SPRD_WDT_CTRL);
++
++	for (i = 0; i < 20; i++) {
++		if (!(readl(SPRD_WDT_BASE + SPRD_WDT_INT_RAW) & BIT(4)))
++			break;
++		udelay(50);
++	}
++
++	/* 60s * 32768 Hz = 0x001e0000 */
++	writel(0x001e, SPRD_WDT_BASE + SPRD_WDT_LOAD_HIGH);
++	writel(0x0000, SPRD_WDT_BASE + SPRD_WDT_LOAD_LOW);
++
++	val = readl(SPRD_WDT_BASE + SPRD_WDT_CTRL);
++	val |= BIT(1) | BIT(2) | BIT(3); /* CNT_EN | NEW_VER_EN | RST_EN */
++	writel(val, SPRD_WDT_BASE + SPRD_WDT_CTRL);
++	writel(0, SPRD_WDT_BASE + SPRD_WDT_LOCK);
++}
++
++int last_stage_init(void)
++{
++	arm_sprd_wdt_60s();
++	return 0;
++}
++
+ int ft_board_setup(void *blob, struct bd_info *bd)
+ {
+ 	u8 tmp[ETH_ALEN], mac[ETH_ALEN];
+ 	int i;
+ 
++	/* Refresh 60s hardware watchdog right before jumping into Linux */
++	arm_sprd_wdt_60s();
++
+ 	if (eth_env_get_enetaddr("wifiaddr", mac)) {
+ 		do_fixup_by_compat(blob, "sprd,sc2355-wlan",
+ 				   "local-mac-address", mac, ETH_ALEN, 1);
+ 	}
+ 
+-	eth_env_get_enetaddr("bdaddr", tmp);
++	if (eth_env_get_enetaddr("bdaddr", tmp)) {
++		for (i = 0; i < ETH_ALEN; ++i)
++			mac[i] = tmp[ETH_ALEN - i - 1];
+ 
+-	for (i = 0; i < ETH_ALEN; ++i)
+-		mac[i] = tmp[ETH_ALEN - i - 1];
+-
+-	do_fixup_by_compat(blob, "sprd,bluetooth-sipc",
+-			   "local-bd-address", mac, ETH_ALEN, 1);
++		do_fixup_by_compat(blob, "sprd,bluetooth-sipc",
++				   "local-bd-address", mac, ETH_ALEN, 1);
++	}
+ 
+ 	return 0;
+ }

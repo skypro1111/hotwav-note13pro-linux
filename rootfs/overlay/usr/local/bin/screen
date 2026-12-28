@@ -1,0 +1,73 @@
+#!/bin/sh
+# Control HOTWAV Note 13 Pro LCD backlight (/sys/class/backlight/backlight, PWM2)
+# Usage:
+#   screen off          - turn display backlight completely off
+#   screen on [level]   - turn display backlight on (default: 100, range 1..255)
+#   screen toggle       - toggle between off and on (100)
+#   screen status       - show current backlight state & brightness
+#   screen <0..255>     - set exact brightness level (0 = off)
+set -e
+
+BL=""
+for d in /sys/class/backlight/*; do
+	[ -d "$d" ] && BL="$d" && break
+done
+
+if [ -z "$BL" ]; then
+	echo "screen: no backlight device found in /sys/class/backlight" >&2
+	exit 1
+fi
+
+MAX=$(cat "$BL/max_brightness" 2>/dev/null || echo 255)
+CUR=$(cat "$BL/brightness" 2>/dev/null || echo 0)
+PWR=$(cat "$BL/bl_power" 2>/dev/null || echo 0)
+
+set_level() {
+	lvl="$1"
+	if [ "$lvl" -le 0 ] 2>/dev/null; then
+		echo 0 > "$BL/brightness"
+		echo 4 > "$BL/bl_power" 2>/dev/null || true
+		[ -w /sys/class/graphics/fb0/blank ] && echo 4 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+		echo "screen: OFF (0/$MAX)"
+	else
+		[ "$lvl" -gt "$MAX" ] && lvl="$MAX"
+		[ -w /sys/class/graphics/fb0/blank ] && echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+		echo 0 > "$BL/bl_power" 2>/dev/null || true
+		echo "$lvl" > "$BL/brightness"
+		echo "screen: ON ($lvl/$MAX)"
+	fi
+}
+
+case "${1:-status}" in
+	off|0)
+		set_level 0
+		;;
+	on)
+		set_level "${2:-100}"
+		;;
+	toggle)
+		if [ "$CUR" -gt 0 ] && [ "$PWR" -eq 0 ]; then
+			set_level 0
+		else
+			set_level "${2:-100}"
+		fi
+		;;
+	status)
+		if [ "$CUR" -gt 0 ] && [ "$PWR" -eq 0 ]; then
+			echo "screen: ON ($CUR/$MAX, bl_power=$PWR, dev=$(basename "$BL"))"
+		else
+			echo "screen: OFF ($CUR/$MAX, bl_power=$PWR, dev=$(basename "$BL"))"
+		fi
+		;;
+	*)
+		case "$1" in
+			*[!0-9]*)
+				echo "Usage: screen {off|on [1..$MAX]|toggle|status|0..$MAX}" >&2
+				exit 2
+				;;
+			*)
+				set_level "$1"
+				;;
+		esac
+		;;
+esac

@@ -1,0 +1,34 @@
+# Build outputs & images
+out/
+*.img
+*.bin
+*.dtb
+*.dtbo
+*.cpio*
+*.tar
+*.tar.gz
+*.tar.zst
+*.ko
+*.o
+*.mod
+*.mod.c
+*.cmd
+modules.order
+Module.symvers
+
+# Secrets & personal credentials (NEVER commit!)
+rootfs/secrets/
+*.pem
+*.key
+authorized_keys
+
+# Cloned upstream source trees
+src/
+tools/spreadtrum_flash/
+
+# OS / editor noise
+.DS_Store
+__pycache__/
+*.pyc
+*.bak
+*.log

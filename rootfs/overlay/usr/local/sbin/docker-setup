@@ -1,0 +1,22 @@
+#!/bin/sh
+# Post-boot helper to verify/enable Docker with overlay2 + cgroup v2 on HOTWAV Note 13 Pro.
+set -e
+if ! command -v dockerd >/dev/null 2>&1; then
+	echo "Installing docker.io and docker-compose..."
+	apt-get update && apt-get install -y docker.io docker-compose
+fi
+mkdir -p /etc/docker
+if [ ! -f /etc/docker/daemon.json ]; then
+	cat > /etc/docker/daemon.json << 'EOF'
+{
+  "storage-driver": "overlay2",
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+EOF
+fi
+systemctl enable --now docker
+docker info --format 'Docker {{.ServerVersion}} driver={{.Driver}} cgroup={{.CgroupVersion}} cpus={{.NCPU}}'

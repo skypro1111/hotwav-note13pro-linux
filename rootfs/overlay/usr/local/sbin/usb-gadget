@@ -1,0 +1,40 @@
+#!/bin/sh
+# Composite USB gadget: ACM serial console (ttyGS0) + NCM Ethernet (usb0 -> 172.16.42.1)
+# Always on so rescue SSH and serial console remain available even if WiFi is down.
+G=/sys/kernel/config/usb_gadget/g1
+
+# Release any legacy built-in gadget holding the UDC
+modprobe libcomposite 2>/dev/null || true
+modprobe usb_f_acm 2>/dev/null || true
+modprobe usb_f_ncm 2>/dev/null || true
+for dev in /sys/bus/gadget/devices/*; do
+	[ -e "$dev/driver/unbind" ] && basename "$dev" > "$dev/driver/unbind" 2>/dev/null || true
+done
+
+mkdir -p "$G" || exit 1
+cd "$G" || exit 1
+echo 0x1d6b > idVendor
+echo 0x0104 > idProduct
+mkdir -p strings/0x409 configs/c.1/strings/0x409
+echo hotwav13pro > strings/0x409/serialnumber
+echo "ums9230-mainline" > strings/0x409/manufacturer
+echo "HOTWAV Note 13 Pro Debian" > strings/0x409/product
+echo "ACM serial + NCM network" > configs/c.1/strings/0x409/configuration
+
+mkdir -p functions/acm.usb0 functions/ncm.usb0
+# Fixed locally-administered MACs so macOS reuses the same USB NCM interface across reboots
+echo 02:00:68:77:13:01 > functions/ncm.usb0/dev_addr
+echo 02:00:68:77:13:02 > functions/ncm.usb0/host_addr
+
+ln -sf functions/acm.usb0 configs/c.1/
+ln -sf functions/ncm.usb0 configs/c.1/
+
+# Wait briefly for musb-hdrc UDC to register if probing asynchronously
+UDC=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	[ -n "$UDC" ] && break
+	sleep 0.5
+done
+echo "controller: ${UDC:-none}"
+[ -n "$UDC" ] && echo "$UDC" > UDC && echo "gadget bound" || { echo "no UDC found"; exit 1; }

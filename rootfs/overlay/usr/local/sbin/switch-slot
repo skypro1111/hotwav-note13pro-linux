@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""
+Inspect, confirm, or switch Android A/B slot metadata in PARTLABEL=misc @ offset 0x800.
+Matches the exact 32-byte AOSP bootloader_control v1 layout verified in HOTWAV stock uboot_a.bin:
+  0x00: char slot_suffix[4]          ("_a\0\0" or "_b\0\0")
+  0x04: u32  magic                   (0x42414342 = "BCAB")
+  0x08: u8   version                 (1)
+  0x09: u8   nb_slot                 (2)
+  0x0a: u8   recovery_tries_remaining
+  0x0b: u8   reserved0
+  0x0c: u16  slot_info[4]            (byte0: prio[3:0] | tries[6:4] | successful[7]; byte1: verity)
+  0x1c: u32  crc32_le                (IEEE CRC32 of bytes 0..27)
+
+Usage:
+  switch-slot status [--brief]
+  switch-slot confirm      # mark currently active slot successful_boot=1
+  switch-slot a            # switch active slot to _a (Stock Android)
+  switch-slot b            # switch active slot to _b (Mainline Linux / U-Boot)
+  switch-slot trial-b      # trial boot _b (tries=2, successful=0; auto-fallback to _a)
+"""
+import os
+import struct
+import sys
+import zlib
+
+MISC_DEV = "/dev/disk/by-partlabel/misc"
+BCB_OFFSET = 0x800
+BCB_SIZE = 32
+BOOT_CTRL_MAGIC = 0x42414342
+
+
+def read_bcb(path):
+    with open(path, "rb") as f:
+        f.seek(BCB_OFFSET)
+        raw = f.read(BCB_SIZE)
+    if len(raw) != BCB_SIZE:
+        raise RuntimeError(f"short read from {path}")
+    suffix, magic, ver, nb_slot, rec_tries, res0 = struct.unpack_from("<4sIBBBB", raw, 0)
+    slots = [struct.unpack_from("<BB", raw, 12 + 2 * i) for i in range(4)]
+    crc = struct.unpack_from("<I", raw, 28)[0]
+    calc_crc = zlib.crc32(raw[:28]) & 0xFFFFFFFF
+    return {
+        "raw": bytearray(raw),
+        "suffix": suffix.split(b"\x00", 1)[0].decode("ascii", "replace"),
+        "magic": magic,
+        "version": ver,
+        "nb_slot": nb_slot,
+        "rec_tries": rec_tries,
+        "slots": slots,
+        "crc_ok": (crc == calc_crc),
+    }
+
+
+def decode_slot(b0, b1):
+    return {
+        "priority": b0 & 0x0F,
+        "tries": (b0 >> 4) & 0x07,
+        "successful": (b0 >> 7) & 0x01,
+        "verity_corrupted": b1 & 0x01,
+    }
+
+
+def encode_slot(prio, tries, successful, verity=0):
+    b0 = (prio & 0x0F) | ((tries & 0x07) << 4) | ((successful & 0x01) << 7)
+    return b0, (verity & 0x01)
+
+
+def write_bcb(path, buf):
+    assert len(buf) == BCB_SIZE
+    crc = zlib.crc32(buf[:28]) & 0xFFFFFFFF
+    struct.pack_into("<I", buf, 28, crc)
+    with open(path, "r+b") as f:
+        f.seek(BCB_OFFSET)
+        f.write(buf)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+    brief = "--brief" in args
+
+    if not os.path.exists(MISC_DEV):
+        print(f"misc partition not found: {MISC_DEV}", file=sys.stderr)
+        return 1
+
+    info = read_bcb(MISC_DEV)
+    if info["magic"] != BOOT_CTRL_MAGIC or not info["crc_ok"]:
+        print(
+            f"invalid A/B BCB in {MISC_DEV}: magic=0x{info['magic']:08x} crc_ok={info['crc_ok']}",
+            file=sys.stderr,
+        )
+        return 2
+
+    sa = decode_slot(*info["slots"][0])
+    sb = decode_slot(*info["slots"][1])
+
+    if cmd == "status":
+        if brief:
+            print(
+                f"active={info['suffix']} "
+                f"a(p={sa['priority']},t={sa['tries']},ok={sa['successful']}) "
+                f"b(p={sb['priority']},t={sb['tries']},ok={sb['successful']})"
+            )
+        else:
+            print(f"active_suffix: {info['suffix']} (version={info['version']}, nb_slot={info['nb_slot']}, crc=OK)")
+            print(f"  slot _a: priority={sa['priority']} tries={sa['tries']} successful={sa['successful']}")
+            print(f"  slot _b: priority={sb['priority']} tries={sb['tries']} successful={sb['successful']}")
+        return 0
+
+    if cmd == "confirm":
+        idx = 0 if info["suffix"] == "_a" else (1 if info["suffix"] == "_b" else -1)
+        if idx < 0:
+            print(f"unknown active suffix {info['suffix']!r}", file=sys.stderr)
+            return 1
+        cur = decode_slot(*info["slots"][idx])
+        if cur["successful"] == 1:
+            return 0
+        b0, b1 = encode_slot(cur["priority"], cur["tries"], 1, cur["verity_corrupted"])
+        buf = info["raw"]
+        struct.pack_into("<BB", buf, 12 + 2 * idx, b0, b1)
+        write_bcb(MISC_DEV, buf)
+        print(f"confirmed slot {info['suffix']}: successful_boot=1")
+        return 0
+
+    if cmd == "trial-b":
+        sa_cur = decode_slot(*info["slots"][0])
+        sb_cur = decode_slot(*info["slots"][1])
+        # Safe trial boot of _b: prio=15, tries=2, successful=0; keep _a fallback prio=14, successful=1
+        ab0, ab1 = encode_slot(14, 0, max(1, sa_cur["successful"]), sa_cur["verity_corrupted"])
+        bb0, bb1 = encode_slot(15, 2, 0, sb_cur["verity_corrupted"])
+        buf = info["raw"]
+        buf[0:4] = b"_b\x00\x00"
+        struct.pack_into("<BB", buf, 12 + 0, ab0, ab1)
+        struct.pack_into("<BB", buf, 12 + 2, bb0, bb1)
+        write_bcb(MISC_DEV, buf)
+        print("scheduled trial boot of _b (tries=2, successful=0; auto-fallback to _a)")
+        return 0
+
+    if cmd in ("a", "b"):
+        target_idx = 0 if cmd == "a" else 1
+        other_idx = 1 - target_idx
+        t_cur = decode_slot(*info["slots"][target_idx])
+        o_cur = decode_slot(*info["slots"][other_idx])
+        # Matches stock uboot_a fb_cmd_set_active: target prio=15 tries=6, other prio=14 tries=0 (preserve successful_boot on other)
+        tb0, tb1 = encode_slot(15, 6, t_cur["successful"], t_cur["verity_corrupted"])
+        ob0, ob1 = encode_slot(14, 0, o_cur["successful"], o_cur["verity_corrupted"])
+        buf = info["raw"]
+        buf[0:4] = f"_{cmd}\x00\x00".encode("ascii")
+        struct.pack_into("<BB", buf, 12 + 2 * target_idx, tb0, tb1)
+        struct.pack_into("<BB", buf, 12 + 2 * other_idx, ob0, ob1)
+        write_bcb(MISC_DEV, buf)
+        print(f"switched active slot to _{cmd} (reboot to take effect)")
+        return 0
+
+    print("usage: switch-slot [status [--brief] | confirm | a | b | trial-b]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Self-healing WiFi watchdog: checks real DNS over wlan0; recovers wpa_supplicant or WCN remoteproc2 if wedged
+if dig +time=2 +tries=1 @1.1.1.1 deb.debian.org A +short >/dev/null 2>&1; then
+    rm -f /run/wifi-fail-count
+    exit 0
+fi
+cnt=$(cat /run/wifi-fail-count 2>/dev/null || echo 0)
+cnt=$((cnt + 1))
+echo "$cnt" > /run/wifi-fail-count
+if [ "$cnt" -eq 2 ]; then
+    logger -t wifi-keepalive "wlan0 stalled ($cnt checks), restarting wpa_supplicant@wlan0"
+    systemctl restart wpa_supplicant@wlan0 || true
+elif [ "$cnt" -ge 3 ]; then
+    logger -t wifi-keepalive "wlan0 still stalled ($cnt checks), cycling remoteproc2 (WCN) + wpa_supplicant@wlan0"
+    rm -f /run/wifi-fail-count
+    systemctl stop wpa_supplicant@wlan0 || true
+    echo stop > /sys/class/remoteproc/remoteproc2/state 2>/dev/null || true
+    sleep 1
+    echo start > /sys/class/remoteproc/remoteproc2/state 2>/dev/null || true
+    sleep 2
+    systemctl start wpa_supplicant@wlan0 || true
+fi

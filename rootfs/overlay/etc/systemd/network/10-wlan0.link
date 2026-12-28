@@ -1,0 +1,7 @@
+# Optional: uncomment and set MACAddress if you want to pin a custom MAC for DHCP reservation.
+# By default, U-Boot injects the device's factory WiFi MAC from prodnv/wifimac.txt.
+[Match]
+OriginalName=wlan0
+
+[Link]
+# MACAddress=02:00:00:00:00:01

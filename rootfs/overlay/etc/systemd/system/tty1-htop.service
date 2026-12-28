@@ -1,0 +1,24 @@
+[Unit]
+Description=Live htop system monitor on tty1 LCD console
+After=multi-user.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=nobody
+Environment=TERM=linux
+Environment=HTOPRC=/etc/htop-tty1.rc
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+ExecStartPre=-/bin/sh -c "/usr/bin/setterm --blank 0 --powersave off --powerdown 0 >/dev/tty1 2>/dev/null || true"
+ExecStart=/usr/bin/htop --readonly -d 20
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
